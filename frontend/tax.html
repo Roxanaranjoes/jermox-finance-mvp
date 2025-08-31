@@ -1,0 +1,171 @@
+<!doctype html><html lang="es"><head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Declaración de impuestos • JERMOX</title>
+<link rel="stylesheet" href="./src/styles.css">
+<meta http-equiv="x-dns-prefetch-control" content="on" />
+<link rel="preconnect" href="https://images.unsplash.com" crossorigin />
+<link rel="dns-prefetch" href="//images.unsplash.com" />
+</head><body>
+<div class="dashboard-nav">
+  <div class="brand"><div class="brand-badge"></div><div>JERMOX FINANCE</div></div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <a class="btn ghost" href="dashboard.html">← Volver al Dashboard</a>
+  </div>
+</div>
+
+<main class="section" style="max-width:1000px">
+  <div class="card">
+    <h2>Declaración de impuestos (Colombia)
+      <small id="taxModeBadge" style="
+        margin-left:8px; font-size:12px; font-weight:700; letter-spacing:.3px;
+        padding:4px 8px; border-radius:999px; border:1px solid rgba(0,232,169,.35);
+        background: rgba(0,232,169,.10); color:#c8f7d4;">
+        Modo: Nuevo
+      </small>
+    </h2>
+    <p class="lead">Registra tus totales anuales para estimar la base y el impuesto. Puedes ajustar en cualquier momento.</p>
+    <div class="tabs">
+      <div class="tab active" data-tab="form">Formulario</div>
+      <div class="tab" data-tab="resumen">Resumen</div>
+    </div>
+    <div id="tab-form">
+      <form id="formTax" class="form">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+          <input id="gross_assets" type="number" class="input" placeholder="Patrimonio bruto (COP)" required />
+          <input id="total_income" type="number" class="input" placeholder="Ingresos del año (COP)" required />
+          <input id="total_expense" type="number" class="input" placeholder="Deducciones/Exentos (COP)" required />
+        </div>
+        <small>Esta estimación es referencial. Consulta DIAN para topes y UVT vigentes.</small>
+        <small id="taxLastSaved" style="opacity:.8; display:block; margin:6px 0 0 0"></small>
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <button class="btn" type="submit">Guardar y calcular</button>
+          <button id="resetTaxBtn" class="btn secondary" type="button">Restablecer</button>
+          <a class="btn secondary" href="https://muisca.dian.gov.co" target="_blank" rel="noreferrer">Ir a DIAN</a>
+        </div>
+      </form>
+    </div>
+    <div id="tab-resumen" style="display:none">
+      <div id="taxOutput"><em>Aún no hay resumen.</em></div>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+import { api } from './src/api';
+import { fmtCOP } from './src/utils';
+import { showApiError, showSuccess, showInfo } from './src/ui.js';
+
+const user = JSON.parse(localStorage.getItem('user')||'null'); if(!user) location.href='login.html';
+
+// Estado de edición
+let currentTaxId = null;
+let originalTax = { gross_assets: 0, total_income: 0, total_expense: 0 };
+
+function setLastSaved(ts) {
+  const el = document.getElementById('taxLastSaved');
+  if (!el) return;
+  if (!ts) { el.textContent = ''; return; }
+  try {
+    const d = new Date(ts);
+    el.textContent = `Último guardado: ${d.toLocaleString('es-CO')}`;
+  } catch { el.textContent = ''; }
+}
+
+// Prefill si existe registro para este usuario
+(async function preload() {
+  try {
+    const row = await api.getTaxInfo(user.id);
+    if (row && typeof row === 'object') {
+      currentTaxId = row.tax_id || row.id || null;
+      const $ = (id)=>document.getElementById(id);
+      if ($('gross_assets')) $('gross_assets').value = Number(row.gross_assets || 0);
+      if ($('total_income')) $('total_income').value = Number(row.total_income || 0);
+      if ($('total_expense')) $('total_expense').value = Number(row.total_expense || 0);
+      originalTax = {
+        gross_assets: Number(row.gross_assets || 0),
+        total_income: Number(row.total_income || 0),
+        total_expense: Number(row.total_expense || 0)
+      };
+      const badge = document.getElementById('taxModeBadge');
+      if (badge) badge.textContent = 'Modo: Edición';
+      setLastSaved(row.updated_at || row.created_at);
+    }
+  } catch (e) {
+    // 404 → no hay registro aún; ignorar
+    if (e?.status !== 404) console.warn('No se pudo precargar tax_info:', e);
+  }
+})();
+
+// Tabs
+const tabs = document.querySelectorAll('.tab');
+tabs.forEach(t => t.addEventListener('click', ()=>{
+  tabs.forEach(x=>x.classList.remove('active')); t.classList.add('active');
+  const which = t.dataset.tab;
+  document.getElementById('tab-form').style.display = which==='form' ? 'block' : 'none';
+  document.getElementById('tab-resumen').style.display = which==='resumen' ? 'block' : 'none';
+}));
+
+// Submit
+document.getElementById('formTax').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const payload = {
+    user_id: user.id,
+    gross_assets: Number(document.getElementById('gross_assets').value),
+    total_income: Number(document.getElementById('total_income').value),
+    total_expense: Number(document.getElementById('total_expense').value)
+  };
+  try {
+    if (currentTaxId) {
+      const updated = await api.updateTaxInfo(currentTaxId, payload);
+      originalTax = {
+        gross_assets: Number(updated?.gross_assets ?? payload.gross_assets),
+        total_income: Number(updated?.total_income ?? payload.total_income),
+        total_expense: Number(updated?.total_expense ?? payload.total_expense)
+      };
+      setLastSaved(updated?.updated_at);
+      showSuccess('Cambios guardados');
+    } else {
+      const created = await api.createTaxInfo(payload);
+      currentTaxId = created?.tax_id || null;
+      originalTax = {
+        gross_assets: Number(created?.gross_assets ?? payload.gross_assets),
+        total_income: Number(created?.total_income ?? payload.total_income),
+        total_expense: Number(created?.total_expense ?? payload.total_expense)
+      };
+      const badge = document.getElementById('taxModeBadge');
+      if (badge) badge.textContent = 'Modo: Edición';
+      setLastSaved(created?.updated_at || created?.created_at);
+      showSuccess('Registro guardado');
+    }
+  } catch (err) {
+    return showApiError(err, 'No se pudo guardar');
+  }
+
+  try {
+    const res = await api.taxSummary(user.id);
+    const el = document.getElementById('taxOutput');
+    el.innerHTML = `
+      <p>Base gravable: <strong>${fmtCOP(res.base)}</strong></p>
+      <p>Impuesto estimado: <strong>${fmtCOP(res.impuesto)}</strong></p>
+      <p>Notas: ${res.notas || 'Cálculo estimado con reglas simplificadas.'}</p>
+    `;
+    // Switch to resumen
+    tabs.forEach(x=>x.classList.remove('active')); tabs[1].classList.add('active');
+    document.getElementById('tab-form').style.display='none';
+    document.getElementById('tab-resumen').style.display='block';
+  } catch (err) {
+    console.error('Error al calcular impuestos:', err);
+    showApiError(err, 'No se pudo calcular');
+  }
+});
+
+// Restablecer a los valores guardados
+document.getElementById('resetTaxBtn')?.addEventListener('click', () => {
+  const $ = (id)=>document.getElementById(id);
+  $('gross_assets').value = Number(originalTax.gross_assets || 0);
+  $('total_income').value = Number(originalTax.total_income || 0);
+  $('total_expense').value = Number(originalTax.total_expense || 0);
+  showInfo('Valores restablecidos al último guardado');
+});
+</script>
+</body></html>

@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: jermox-backend
+    env: node
+    rootDir: backend
+    plan: free
+    autoDeploy: true
+    buildCommand: npm ci
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      # Añade tus variables en el panel de Render o como envVars aquí (sin secretos en git):
+      # - key: JWT_SECRET
+      #   sync: false
+      # - key: OPENAI_API_KEY
+      #   sync: false
+      # - key: SUPABASE_DB_URL
+      #   sync: false
+
+  - type: static
+    name: jermox-frontend
+    rootDir: frontend
+    plan: free
+    autoDeploy: true
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      # Define VITE_API_URL en el panel de Render apuntando a tu backend (sync:false evita guardar secretos en git)
+      - key: VITE_API_URL
+        sync: false
+    # Rewrites útiles para URLs sin .html
+    routes:
+      - type: rewrite
+        source: "/"
+        destination: "/index.html"
+      - type: rewrite
+        source: "/login"
+        destination: "/login.html"
+      - type: rewrite
+        source: "/register"
+        destination: "/register.html"
+      - type: rewrite
+        source: "/dashboard"
+        destination: "/dashboard.html"
+      - type: rewrite
+        source: "/tax"
+        destination: "/tax.html"
